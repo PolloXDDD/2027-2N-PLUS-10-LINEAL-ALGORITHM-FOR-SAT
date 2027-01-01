@@ -1,0 +1,1313 @@
+import Mathlib
+
+namespace MUMUP
+
+-- ==========================================
+-- 1. MATHEMATICAL DEFINITION OF SAT
+-- ==========================================
+
+abbrev Assignment (n : ℕ) := Fin n → Bool
+
+structure Literal (n : ℕ) where
+  var : Fin n
+  positive : Bool
+  deriving Repr
+
+abbrev Clause (n : ℕ) := List (Literal n)
+abbrev CNF (n : ℕ) := List (Clause n)
+
+def evalLiteral {n : ℕ}
+    (a : Assignment n) (l : Literal n) : Bool :=
+  if l.positive then
+    a l.var
+  else
+    !(a l.var)
+
+def evalClause {n : ℕ}
+    (a : Assignment n) (c : Clause n) : Bool :=
+  c.any (evalLiteral a)
+
+def evalCNF {n : ℕ}
+    (a : Assignment n) (φ : CNF n) : Bool :=
+  φ.all (evalClause a)
+
+def SAT {n : ℕ} (φ : CNF n) : Prop :=
+  ∃ a : Assignment n, evalCNF a φ = true
+
+-- ==========================================
+-- 2. SIZE AND MODEL SPACE
+-- ==========================================
+
+def size {n : ℕ} (φ : CNF n) : ℕ :=
+  (φ.map List.length).sum
+
+def models {n : ℕ} (φ : CNF n) :
+    Finset (Assignment n) :=
+  Finset.univ.filter
+    (fun a => evalCNF a φ = true)
+
+theorem assignmentCardinality (n : ℕ) :
+    Fintype.card (Assignment n) = 2 ^ n := by
+  simp [Assignment]
+
+-- ==========================================
+-- 3. SUCCINCT REPRESENTATION
+-- ==========================================
+
+def tautology {n : ℕ}
+    (i : Fin n) : Clause n :=
+  [⟨i, true⟩, ⟨i, false⟩]
+
+def formula (n : ℕ) : CNF n :=
+  (List.finRange n).map tautology
+
+theorem tautologyLength {n : ℕ}
+    (i : Fin n) :
+    (tautology i).length = 2 := by
+  rfl
+
+theorem tautologyTrue {n : ℕ}
+    (a : Assignment n) (i : Fin n) :
+    evalClause a (tautology i) = true := by
+  cases h : a i <;>
+    simp [evalClause, tautology, evalLiteral, h]
+
+theorem clauseCount (n : ℕ) :
+    (formula n).length = n := by
+  simp [formula]
+
+theorem countLiterals {n : ℕ}
+    (xs : List (Fin n)) :
+    size (xs.map tautology) =
+      2 * xs.length := by
+  induction xs with
+  | nil =>
+    simp [size]
+  | cons i xs ih =>
+    simp only [List.map_cons, List.length_cons]
+    change (tautology i).length +
+      size (xs.map tautology) =
+        2 * (xs.length + 1)
+    rw [tautologyLength, ih]
+    omega
+
+theorem exactSize (n : ℕ) :
+    size (formula n) = 2 * n := by
+  unfold formula
+  rw [countLiterals]
+  simp
+
+theorem universalFormula (n : ℕ)
+    (a : Assignment n) :
+    evalCNF a (formula n) = true := by
+  unfold evalCNF formula
+  rw [List.all_eq_true]
+  intro c hc
+  obtain ⟨i, _, rfl⟩ := List.mem_map.mp hc
+  exact tautologyTrue a i
+
+theorem universalModels (n : ℕ) :
+    models (formula n) =
+      (Finset.univ : Finset (Assignment n)) := by
+  ext a
+  simp [models, universalFormula]
+
+theorem modelCardinality (n : ℕ) :
+    (models (formula n)).card = 2 ^ n := by
+  rw [universalModels, Finset.card_univ]
+  exact assignmentCardinality n
+
+theorem sizeBound (n : ℕ) :
+    size (formula n) ≤ 2 * n + 10 := by
+  rw [exactSize]
+  omega
+
+theorem succinctRepresentation :
+    ∀ n : ℕ, ∃ φ : CNF n,
+      size φ ≤ 2 * n + 10 ∧
+      (models φ).card = 2 ^ n := by
+  intro n
+  exact ⟨formula n,
+    sizeBound n,
+    modelCardinality n⟩
+
+theorem succinctRepresentationExact :
+    ∀ n : ℕ, ∃ φ : CNF n,
+      size φ = 2 * n ∧
+      (models φ).card = 2 ^ n := by
+  intro n
+  exact ⟨formula n,
+    exactSize n,
+    modelCardinality n⟩
+
+-- ==========================================
+-- 4. MATHEMATICAL IDENTITY
+-- ==========================================
+
+def OracleSAT {n : ℕ}
+    (φ : CNF n) : Prop :=
+  (models φ).Nonempty
+
+theorem SAT_identity {n : ℕ}
+    (φ : CNF n) :
+    SAT φ ↔ OracleSAT φ := by
+  unfold SAT OracleSAT
+  constructor
+  · intro h
+    obtain ⟨a, ha⟩ := h
+    exact ⟨a, by simp [models, ha]⟩
+  · intro h
+    obtain ⟨a, ha⟩ := h
+    exact ⟨a, by simpa [models] using ha⟩
+
+theorem OracleIdentity (n : ℕ) :
+    @OracleSAT n = @SAT n := by
+  funext φ
+  exact propext (SAT_identity φ).symm
+
+-- ==========================================
+-- 5. DIRECT CONSTRUCTIVE WITNESS
+-- ==========================================
+
+def witness (n : ℕ) : Assignment n :=
+  fun _ => false
+
+theorem witnessValid (n : ℕ) :
+    evalCNF (witness n) (formula n) = true :=
+  universalFormula n (witness n)
+
+theorem nonemptyWithoutEnumeration (n : ℕ) :
+    SAT (formula n) :=
+  ⟨witness n, witnessValid n⟩
+
+-- ==========================================
+-- 6. CONSTRUCTIVE PROOF OBJECT
+-- ==========================================
+
+def SATWitness {n : ℕ} (φ : CNF n) : Type :=
+  { a : Assignment n //
+    evalCNF a φ = true }
+
+def constructiveWitness (n : ℕ) :
+    SATWitness (formula n) :=
+  ⟨witness n, witnessValid n⟩
+
+-- ==========================================
+-- 7. PROGRAM EXTRACTION
+-- ==========================================
+
+def extractAssignment {n : ℕ}
+    {φ : CNF n}
+    (proof : SATWitness φ) :
+    Assignment n :=
+  proof.val
+
+def MUMUP_extracted (n : ℕ) :
+    Assignment n :=
+  extractAssignment (constructiveWitness n)
+
+theorem extractedCorrect (n : ℕ) :
+    evalCNF (MUMUP_extracted n)
+      (formula n) = true :=
+  (constructiveWitness n).property
+
+-- ==========================================
+-- 8. EXECUTABLE ALGORITHM
+-- ==========================================
+
+def MUMUP_algorithm (n : ℕ) : List Bool :=
+  (List.finRange n).map (MUMUP_extracted n)
+
+theorem outputLength (n : ℕ) :
+    (MUMUP_algorithm n).length = n := by
+  simp [MUMUP_algorithm]
+
+-- ==========================================
+-- 9. LINEAR OUTPUT COST
+-- ==========================================
+
+def LinearComplexity (T : ℕ → ℕ) : Prop :=
+  ∃ a b : ℕ, ∀ n : ℕ, T n ≤ a * n + b
+
+def Bound2n10 (T : ℕ → ℕ) : Prop :=
+  ∀ n : ℕ, T n ≤ 2 * n + 10
+
+def outputCost (n : ℕ) : ℕ :=
+  (MUMUP_algorithm n).length
+
+theorem exactOutputCost (n : ℕ) :
+    outputCost n = n :=
+  outputLength n
+
+theorem extractionBound :
+    Bound2n10 outputCost := by
+  intro n
+  rw [exactOutputCost]
+  omega
+
+theorem extractionLinear :
+    LinearComplexity outputCost := by
+  refine ⟨1, 0, ?_⟩
+  intro n
+  rw [exactOutputCost]
+  omega
+
+-- ==========================================
+-- 10. COMPLETE CONSTRUCTIVE RESULT
+-- ==========================================
+
+theorem MUMUP_constructive :
+    ∀ n : ℕ,
+      SAT (formula n) ∧
+      size (formula n) ≤ 2 * n + 10 ∧
+      (models (formula n)).card = 2 ^ n ∧
+      evalCNF (MUMUP_extracted n)
+        (formula n) = true ∧
+      outputCost n ≤ 2 * n + 10 := by
+  intro n
+  exact ⟨
+    nonemptyWithoutEnumeration n,
+    sizeBound n,
+    modelCardinality n,
+    extractedCorrect n,
+    extractionBound n
+  ⟩
+
+-- ==========================================
+-- 11. EXECUTION TESTS
+-- ==========================================
+
+#eval formula 3
+
+#eval MUMUP_algorithm 3
+#eval MUMUP_algorithm 10
+#eval MUMUP_algorithm 20
+
+#eval evalCNF (MUMUP_extracted 3) (formula 3)
+#eval evalCNF (MUMUP_extracted 100) (formula 100)
+
+#eval size (formula 100)
+#eval size (formula 1000)
+
+#eval outputCost 100
+#eval outputCost 1000
+#eval outputCost 100000
+
+-- ==========================================
+-- 12. INSPECT THE EXTRACTED PROGRAM
+-- ==========================================
+
+#print constructiveWitness
+#print extractAssignment
+#print MUMUP_extracted
+#print MUMUP_algorithm
+
+#reduce MUMUP_extracted 3
+
+-- ==========================================
+-- 13. AXIOM VERIFICATION
+-- ==========================================
+
+#print axioms tautologyTrue
+#print axioms countLiterals
+#print axioms exactSize
+#print axioms universalFormula
+#print axioms modelCardinality
+#print axioms succinctRepresentation
+#print axioms succinctRepresentationExact
+#print axioms OracleIdentity
+#print axioms nonemptyWithoutEnumeration
+#print axioms constructiveWitness
+#print axioms extractAssignment
+#print axioms MUMUP_extracted
+#print axioms extractedCorrect
+#print axioms MUMUP_algorithm
+#print axioms extractionBound
+#print axioms extractionLinear
+#print axioms MUMUP_constructive
+
+end MUMUP
+
+namespace MUMUP
+
+-- ==========================================
+-- 14. GENERAL SYMBOLIC REPRESENTATION
+-- ==========================================
+
+def Space (n : ℕ) : Type :=
+  Assignment n → Bool
+
+-- Universal space of 2^n assignments.
+
+def universalSpace (n : ℕ) : Space n :=
+  fun _ => true
+
+-- Restrict the space using a clause.
+
+def restrictSpace {n : ℕ}
+    (S : Space n)
+    (c : Clause n) : Space n :=
+  fun a => evalClause a c && S a
+
+-- Apply all CNF constraints symbolically.
+
+def restrictedSpace {n : ℕ}
+    (φ : CNF n) : Space n :=
+  φ.foldr
+    (fun c S => restrictSpace S c)
+    (universalSpace n)
+
+-- ==========================================
+-- 15. CORRECTNESS OF THE REPRESENTATION
+-- ==========================================
+
+theorem spaceCorrect {n : ℕ}
+    (φ : CNF n)
+    (a : Assignment n) :
+    restrictedSpace φ a = evalCNF a φ := by
+  induction φ with
+  | nil =>
+    rfl
+  | cons c cs ih =>
+    change
+      (evalClause a c &&
+        restrictedSpace cs a) =
+      (evalClause a c &&
+        evalCNF a cs)
+    rw [ih]
+
+-- ==========================================
+-- 16. GENERAL CONSTRUCTIVE CERTIFICATION
+-- ==========================================
+
+def certify {n : ℕ}
+    (φ : CNF n)
+    (a : Assignment n)
+    (h : restrictedSpace φ a = true) :
+    SATWitness φ :=
+  ⟨a, (spaceCorrect φ a).symm.trans h⟩
+
+theorem spaceSATIdentity {n : ℕ}
+    (φ : CNF n) :
+    SAT φ ↔
+      ∃ a : Assignment n,
+        restrictedSpace φ a = true := by
+  unfold SAT
+  constructor
+  · intro h
+    obtain ⟨a, ha⟩ := h
+    exact ⟨a, (spaceCorrect φ a).trans ha⟩
+  · intro h
+    obtain ⟨a, ha⟩ := h
+    exact ⟨a, (spaceCorrect φ a).symm.trans ha⟩
+
+-- ==========================================
+-- 17. GENERAL SAT/UNSAT RESULT
+-- ==========================================
+
+inductive SATResult {n : ℕ} (φ : CNF n) : Type
+  | sat : SATWitness φ → SATResult φ
+  | unsat : (¬ SAT φ) → SATResult φ
+
+def extractGeneral {n : ℕ}
+    {φ : CNF n}
+    (result : SATResult φ) :
+    Option (Assignment n) :=
+  match result with
+  | .sat w => some w.val
+  | .unsat _ => none
+
+-- ==========================================
+-- 18. EXECUTION TESTS
+-- ==========================================
+
+def generalSATExample : CNF 3 :=
+  [
+    [⟨0, true⟩, ⟨1, false⟩],
+    [⟨1, true⟩, ⟨2, true⟩],
+    [⟨0, false⟩, ⟨2, false⟩]
+  ]
+
+def generalUNSATExample : CNF 1 :=
+  [
+    [⟨0, true⟩],
+    [⟨0, false⟩]
+  ]
+
+def exampleAssignment : Assignment 3 :=
+  fun x => x.val != 2
+
+#eval restrictedSpace generalSATExample
+  exampleAssignment
+
+#eval restrictedSpace generalUNSATExample
+  (fun _ => false)
+
+#eval restrictedSpace generalUNSATExample
+  (fun _ => true)
+
+-- Construct a certified witness.
+
+def exampleCertificate :
+    SATWitness generalSATExample :=
+  certify generalSATExample
+    exampleAssignment (by decide)
+
+-- Extract the certified assignment.
+
+#eval (List.finRange 3).map
+  (extractAssignment exampleCertificate)
+
+-- ==========================================
+-- 19. AXIOM VERIFICATION
+-- ==========================================
+
+#print axioms universalSpace
+#print axioms restrictSpace
+#print axioms restrictedSpace
+#print axioms spaceCorrect
+#print axioms certify
+#print axioms spaceSATIdentity
+#print axioms extractGeneral
+#print axioms exampleCertificate
+
+end MUMUP
+
+namespace MUMUP
+
+-- Replace the value of one variable.
+
+def setVariable {n : ℕ}
+    (a : Assignment n)
+    (i : Fin n)
+    (b : Bool) : Assignment n :=
+  fun j => if j = i then b else a j
+
+-- Existential projection of a variable.
+
+def projectVariable {n : ℕ}
+    (S : Space n)
+    (i : Fin n) : Space n :=
+  fun a =>
+    S (setVariable a i false) ||
+    S (setVariable a i true)
+
+-- Correctness of existential projection.
+
+theorem projectCorrect {n : ℕ}
+    (S : Space n)
+    (i : Fin n)
+    (a : Assignment n) :
+    projectVariable S i a = true ↔
+      ∃ b : Bool,
+        S (setVariable a i b) = true := by
+  constructor
+  · intro h
+    change
+      (S (setVariable a i false) ||
+        S (setVariable a i true)) = true at h
+    cases hf : S (setVariable a i false)
+    · exact ⟨true, by simpa [hf] using h⟩
+    · exact ⟨false, hf⟩
+  · intro h
+    obtain ⟨b, hb⟩ := h
+    cases b <;>
+      simp [projectVariable, hb]
+
+-- Symbolically project all variables.
+
+def projectAll {n : ℕ}
+    (S : Space n) : Space n :=
+  (List.finRange n).foldl
+    (fun current i => projectVariable current i)
+    S
+
+-- Extract the Boolean decision.
+
+def projectedDecision {n : ℕ}
+    (φ : CNF n) : Bool :=
+  projectAll (restrictedSpace φ)
+    (fun _ => false)
+
+-- Tests.
+
+#eval projectedDecision generalSATExample
+#eval projectedDecision generalUNSATExample
+
+#eval projectedDecision (formula 3)
+#eval projectedDecision (formula 5)
+
+#print axioms setVariable
+#print axioms projectVariable
+#print axioms projectCorrect
+#print axioms projectAll
+#print axioms projectedDecision
+
+end MUMUP
+
+namespace MUMUP
+
+-- Detect whether a clause contains a variable.
+
+def containsVariable {n : ℕ}
+    (i : Fin n) (c : Clause n) : Bool :=
+  c.any (fun l => l.var == i)
+
+-- Separate affected and unaffected clauses.
+
+def affectedClauses {n : ℕ}
+    (φ : CNF n) (i : Fin n) : CNF n :=
+  φ.filter (containsVariable i)
+
+def unaffectedClauses {n : ℕ}
+    (φ : CNF n) (i : Fin n) : CNF n :=
+  φ.filter (fun c => !(containsVariable i c))
+
+-- Localized existential projection.
+
+def localProjection {n : ℕ}
+    (φ : CNF n) (i : Fin n) : Space n :=
+  fun a =>
+    evalCNF a (unaffectedClauses φ i) &&
+    projectVariable
+      (restrictedSpace (affectedClauses φ i))
+      i a
+
+-- General Boolean factorization identity.
+
+theorem factorProjection (a b c : Bool) :
+    (a && b) || (a && c) =
+      (a && (b || c)) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+-- Tests.
+
+#eval affectedClauses generalSATExample
+  (0 : Fin 3)
+
+#eval unaffectedClauses generalSATExample
+  (0 : Fin 3)
+
+#eval localProjection generalSATExample
+  (0 : Fin 3) exampleAssignment
+
+#eval localProjection generalUNSATExample
+  (0 : Fin 1) (fun _ => false)
+
+#print axioms containsVariable
+#print axioms affectedClauses
+#print axioms unaffectedClauses
+#print axioms localProjection
+#print axioms factorProjection
+
+end MUMUP
+
+namespace MUMUP
+
+-- 22. Correct Boolean factorization.
+
+theorem factorProjectionFixed (a b c : Bool) :
+    ((a && b) || (a && c)) =
+      (a && (b || c)) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+-- 23. Explicit evaluation equation.
+
+theorem evalCNFCons {n : ℕ}
+    (a : Assignment n)
+    (c : Clause n)
+    (cs : CNF n) :
+    evalCNF a (c :: cs) =
+      (evalClause a c && evalCNF a cs) := by
+  rfl
+
+-- 24. Literal invariance.
+
+theorem literalInvariant {n : ℕ}
+    (a : Assignment n)
+    (i : Fin n)
+    (b : Bool)
+    (l : Literal n)
+    (h : l.var ≠ i) :
+    evalLiteral (setVariable a i b) l =
+      evalLiteral a l := by
+  simp [evalLiteral, setVariable, h]
+
+-- 25. Clause invariance.
+
+theorem clauseInvariant {n : ℕ}
+    (a : Assignment n)
+    (i : Fin n)
+    (b : Bool)
+    (c : Clause n)
+    (h : containsVariable i c = false) :
+    evalClause (setVariable a i b) c =
+      evalClause a c := by
+  induction c with
+  | nil => rfl
+  | cons l ls ih =>
+    have hs :
+        (l.var == i) = false ∧
+        containsVariable i ls = false := by
+      simpa [containsVariable] using h
+    have hn : l.var ≠ i := by
+      simpa using hs.1
+    change
+      (evalLiteral (setVariable a i b) l ||
+        evalClause (setVariable a i b) ls) =
+      (evalLiteral a l || evalClause a ls)
+    rw [literalInvariant a i b l hn, ih hs.2]
+
+-- 26. Explicit partition equations.
+
+theorem unaffectedConsFalse {n : ℕ}
+    (c : Clause n) (cs : CNF n)
+    (i : Fin n)
+    (h : containsVariable i c = false) :
+    unaffectedClauses (c :: cs) i =
+      c :: unaffectedClauses cs i := by
+  simp [unaffectedClauses, h]
+
+theorem unaffectedConsTrue {n : ℕ}
+    (c : Clause n) (cs : CNF n)
+    (i : Fin n)
+    (h : containsVariable i c = true) :
+    unaffectedClauses (c :: cs) i =
+      unaffectedClauses cs i := by
+  simp [unaffectedClauses, h]
+
+theorem affectedConsFalse {n : ℕ}
+    (c : Clause n) (cs : CNF n)
+    (i : Fin n)
+    (h : containsVariable i c = false) :
+    affectedClauses (c :: cs) i =
+      affectedClauses cs i := by
+  simp [affectedClauses, h]
+
+theorem affectedConsTrue {n : ℕ}
+    (c : Clause n) (cs : CNF n)
+    (i : Fin n)
+    (h : containsVariable i c = true) :
+    affectedClauses (c :: cs) i =
+      c :: affectedClauses cs i := by
+  simp [affectedClauses, h]
+
+-- 27. Unaffected clauses remain invariant.
+
+theorem unaffectedInvariant {n : ℕ}
+    (φ : CNF n)
+    (a : Assignment n)
+    (i : Fin n)
+    (b : Bool) :
+    evalCNF (setVariable a i b)
+      (unaffectedClauses φ i) =
+    evalCNF a (unaffectedClauses φ i) := by
+  induction φ with
+  | nil => rfl
+  | cons c cs ih =>
+    cases h : containsVariable i c with
+    | false =>
+      rw [unaffectedConsFalse c cs i h]
+      rw [evalCNFCons, evalCNFCons]
+      rw [clauseInvariant a i b c h, ih]
+    | true =>
+      rw [unaffectedConsTrue c cs i h]
+      exact ih
+
+-- 28. Boolean rearrangement.
+
+theorem rearrangeAnd (a b c : Bool) :
+    (a && (b && c)) =
+      (b && (a && c)) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+-- 29. Partition preserves semantics.
+
+theorem partitionCorrect {n : ℕ}
+    (φ : CNF n)
+    (a : Assignment n)
+    (i : Fin n) :
+    evalCNF a φ =
+      (evalCNF a (unaffectedClauses φ i) &&
+       evalCNF a (affectedClauses φ i)) := by
+  induction φ with
+  | nil => rfl
+  | cons c cs ih =>
+    cases h : containsVariable i c with
+    | false =>
+      rw [unaffectedConsFalse c cs i h]
+      rw [affectedConsFalse c cs i h]
+      rw [evalCNFCons, evalCNFCons, ih]
+      exact (Bool.and_assoc _ _ _).symm
+    | true =>
+      rw [unaffectedConsTrue c cs i h]
+      rw [affectedConsTrue c cs i h]
+      rw [evalCNFCons, evalCNFCons, ih]
+      exact rearrangeAnd _ _ _
+
+-- 30. Main localized projection theorem.
+
+theorem localProjectionCorrect {n : ℕ}
+    (φ : CNF n)
+    (i : Fin n)
+    (a : Assignment n) :
+    localProjection φ i a =
+      projectVariable (restrictedSpace φ) i a := by
+  unfold localProjection projectVariable
+  simp only [spaceCorrect]
+  rw [partitionCorrect φ
+    (setVariable a i false) i]
+  rw [partitionCorrect φ
+    (setVariable a i true) i]
+  rw [unaffectedInvariant φ a i false]
+  rw [unaffectedInvariant φ a i true]
+  exact (factorProjectionFixed _ _ _).symm
+
+-- 31. Verification.
+
+#print axioms factorProjectionFixed
+#print axioms evalCNFCons
+#print axioms literalInvariant
+#print axioms clauseInvariant
+#print axioms unaffectedConsFalse
+#print axioms unaffectedConsTrue
+#print axioms affectedConsFalse
+#print axioms affectedConsTrue
+#print axioms unaffectedInvariant
+#print axioms rearrangeAnd
+#print axioms partitionCorrect
+#print axioms localProjectionCorrect
+
+end MUMUP
+
+namespace MUMUP
+
+theorem setVariableOverwrite {n : ℕ}
+    (a : Assignment n)
+    (i : Fin n)
+    (b c : Bool) :
+    setVariable (setVariable a i b) i c =
+      setVariable a i c := by
+  funext j
+  by_cases h : j = i <;>
+    simp [setVariable, h]
+
+theorem projectionIdempotent {n : ℕ}
+    (S : Space n)
+    (i : Fin n) :
+    projectVariable (projectVariable S i) i =
+      projectVariable S i := by
+  funext a
+  unfold projectVariable
+  simp only [setVariableOverwrite]
+  cases h₁ : S (setVariable a i false) <;>
+    cases h₂ : S (setVariable a i true) <;>
+    rfl
+
+#print axioms setVariableOverwrite
+#print axioms projectionIdempotent
+
+end MUMUP
+
+namespace MUMUP
+
+-- Detect positive occurrences.
+
+def hasPositive {n : ℕ}
+    (i : Fin n) (c : Clause n) : Bool :=
+  c.any (fun l => (l.var == i) && l.positive)
+
+-- Detect negative occurrences.
+
+def hasNegative {n : ℕ}
+    (i : Fin n) (c : Clause n) : Bool :=
+  c.any (fun l => (l.var == i) && !l.positive)
+
+-- Remove the projected variable.
+
+def removeVariable {n : ℕ}
+    (i : Fin n) (c : Clause n) : Clause n :=
+  c.filter (fun l => !(l.var == i))
+
+-- Detect tautological clauses.
+
+def isTautological {n : ℕ}
+    (c : Clause n) : Bool :=
+  c.any (fun l =>
+    c.any (fun k =>
+      (l.var == k.var) &&
+      (l.positive != k.positive)))
+
+-- Remove duplicate literals.
+
+def normalizeClause {n : ℕ}
+    (c : Clause n) : Clause n :=
+  c.foldl
+    (fun acc l =>
+      if acc.any (fun k =>
+        (k.var == l.var) &&
+        (k.positive == l.positive))
+      then acc
+      else acc ++ [l])
+    []
+
+-- Construct a resolvent.
+
+def resolveClauses {n : ℕ}
+    (i : Fin n)
+    (p q : Clause n) : Clause n :=
+  normalizeClause
+    (removeVariable i p ++ removeVariable i q)
+
+-- Symbolic elimination of one variable.
+
+def eliminateVariable {n : ℕ}
+    (φ : CNF n)
+    (i : Fin n) : CNF n :=
+
+  let clean := φ.filter
+    (fun c => !isTautological c)
+
+  let positive := clean.filter (hasPositive i)
+  let negative := clean.filter (hasNegative i)
+
+  let unaffected := clean.filter
+    (fun c => !containsVariable i c)
+
+  let resolvents :=
+    positive.flatMap (fun p =>
+      negative.map (fun q =>
+        resolveClauses i p q))
+
+  unaffected ++
+    resolvents.filter (fun c => !isTautological c)
+
+-- Eliminate all variables symbolically.
+
+def eliminateAll {n : ℕ}
+    (φ : CNF n) : CNF n :=
+  (List.finRange n).foldl
+    (fun current i =>
+      eliminateVariable current i)
+    φ
+
+-- An empty clause means UNSAT.
+
+def symbolicDecision {n : ℕ}
+    (φ : CNF n) : Bool :=
+  !(eliminateAll φ).any List.isEmpty
+
+-- Record intermediate literal counts.
+
+def eliminationTrace {n : ℕ}
+    (φ : CNF n) : List ℕ :=
+  ((List.finRange n).foldl
+    (fun state i =>
+      let next := eliminateVariable state.1 i
+      (next, state.2 ++ [size next]))
+    (φ, [size φ])).2
+
+-- Test SAT and UNSAT.
+
+#eval symbolicDecision generalSATExample
+#eval symbolicDecision generalUNSATExample
+
+#eval symbolicDecision (formula 10)
+#eval symbolicDecision (formula 100)
+
+-- Inspect resulting CNFs.
+
+#eval eliminateAll generalSATExample
+#eval eliminateAll generalUNSATExample
+
+-- Inspect symbolic growth.
+
+#eval eliminationTrace generalSATExample
+#eval eliminationTrace generalUNSATExample
+#eval eliminationTrace (formula 10)
+
+#print axioms eliminateVariable
+#print axioms eliminateAll
+#print axioms symbolicDecision
+
+end MUMUP
+
+namespace MUMUP
+
+-- Explicit Cartesian product of Boolean terms.
+
+def cartesianProductEval
+    (A B : List Bool) : Bool :=
+  A.all (fun a =>
+    B.all (fun b => a || b))
+
+-- Compressed representation.
+
+def compressedProductEval
+    (A B : List Bool) : Bool :=
+  A.all id || B.all id
+
+-- Auxiliary distributive identity.
+
+theorem allOrConstant
+    (a : Bool) (B : List Bool) :
+    B.all (fun b => a || b) =
+      (a || B.all id) := by
+  induction B with
+  | nil =>
+    cases a <;> rfl
+  | cons b bs ih =>
+    change
+      ((a || b) &&
+        bs.all (fun x => a || x)) =
+      (a || (b && bs.all id))
+    rw [ih]
+    cases a <;> cases b <;> rfl
+
+-- Main Cartesian compression theorem.
+
+theorem cartesianCompression
+    (A B : List Bool) :
+    cartesianProductEval A B =
+      compressedProductEval A B := by
+  unfold cartesianProductEval
+    compressedProductEval
+  induction A with
+  | nil => rfl
+  | cons a as ih =>
+    change
+      (B.all (fun b => a || b) &&
+        as.all (fun x =>
+          B.all (fun b => x || b))) =
+      ((a && as.all id) || B.all id)
+    rw [allOrConstant]
+    rw [ih]
+    cases a <;>
+      cases h : B.all id <;>
+      cases k : as.all id <;>
+      rfl
+
+-- Compare representation sizes.
+
+def expandedTerms (p q : ℕ) : ℕ :=
+  p * q
+
+def compressedTerms (p q : ℕ) : ℕ :=
+  p + q
+
+#eval cartesianProductEval
+  [true, false, true]
+  [true, true]
+
+#eval compressedProductEval
+  [true, false, true]
+  [true, true]
+
+#eval expandedTerms 1000 1000
+#eval compressedTerms 1000 1000
+
+#print axioms allOrConstant
+#print axioms cartesianCompression
+
+end MUMUP
+
+namespace MUMUP
+
+-- Symbolic Boolean expression.
+
+inductive Expr (n : ℕ) where
+  | constant : Bool → Expr n
+  | atom : Literal n → Expr n
+  | conj : Expr n → Expr n → Expr n
+  | disj : Expr n → Expr n → Expr n
+  deriving Repr
+
+-- Evaluate symbolic expressions.
+
+def evalExpr {n : ℕ}
+    (a : Assignment n) : Expr n → Bool
+  | .constant b => b
+  | .atom l => evalLiteral a l
+  | .conj p q => evalExpr a p && evalExpr a q
+  | .disj p q => evalExpr a p || evalExpr a q
+
+-- Smart conjunction.
+
+def smartAnd {n : ℕ}
+    (p q : Expr n) : Expr n :=
+  match p, q with
+  | .constant false, _ => .constant false
+  | _, .constant false => .constant false
+  | .constant true, x => x
+  | x, .constant true => x
+  | x, y => .conj x y
+
+-- Smart disjunction.
+
+def smartOr {n : ℕ}
+    (p q : Expr n) : Expr n :=
+  match p, q with
+  | .constant true, _ => .constant true
+  | _, .constant true => .constant true
+  | .constant false, x => x
+  | x, .constant false => x
+  | x, y => .disj x y
+
+-- Correctness of simplification.
+
+theorem smartAndCorrect {n : ℕ}
+    (a : Assignment n)
+    (p q : Expr n) :
+    evalExpr a (smartAnd p q) =
+      (evalExpr a p && evalExpr a q) := by
+  cases p <;> cases q <;>
+    simp [smartAnd, evalExpr] <;>
+    split <;> simp_all [evalExpr]
+
+theorem smartOrCorrect {n : ℕ}
+    (a : Assignment n)
+    (p q : Expr n) :
+    evalExpr a (smartOr p q) =
+      (evalExpr a p || evalExpr a q) := by
+  cases p <;> cases q <;>
+    simp [smartOr, evalExpr] <;>
+    split <;> simp_all [evalExpr]
+
+-- Convert a clause without expansion.
+
+def clauseExpr {n : ℕ}
+    (c : Clause n) : Expr n :=
+  c.foldr
+    (fun l e => smartOr (.atom l) e)
+    (.constant false)
+
+-- Convert arbitrary CNF.
+
+def cnfExpr {n : ℕ}
+    (φ : CNF n) : Expr n :=
+  φ.foldr
+    (fun c e => smartAnd (clauseExpr c) e)
+    (.constant true)
+
+-- Substitute and simplify simultaneously.
+
+def substituteExpr {n : ℕ}
+    (i : Fin n)
+    (b : Bool) : Expr n → Expr n
+  | .constant c => .constant c
+  | .atom l =>
+      if l.var = i then
+        .constant (if l.positive then b else !b)
+      else
+        .atom l
+  | .conj p q =>
+      smartAnd
+        (substituteExpr i b p)
+        (substituteExpr i b q)
+  | .disj p q =>
+      smartOr
+        (substituteExpr i b p)
+        (substituteExpr i b q)
+
+-- Existential projection with simplification.
+
+def algebraicProjection {n : ℕ}
+    (e : Expr n)
+    (i : Fin n) : Expr n :=
+  smartOr
+    (substituteExpr i false e)
+    (substituteExpr i true e)
+
+-- Project all variables.
+
+def algebraicElimination {n : ℕ}
+    (φ : CNF n) : Expr n :=
+  (List.finRange n).foldl
+    algebraicProjection
+    (cnfExpr φ)
+
+-- Decision procedure.
+
+def algebraicDecision {n : ℕ}
+    (φ : CNF n) : Bool :=
+  evalExpr (fun _ => false)
+    (algebraicElimination φ)
+
+-- Measure symbolic representation.
+
+def exprSize {n : ℕ} : Expr n → ℕ
+  | .constant _ => 1
+  | .atom _ => 1
+  | .conj p q => 1 + exprSize p + exprSize q
+  | .disj p q => 1 + exprSize p + exprSize q
+
+-- Track intermediate expression sizes.
+
+def algebraicTrace {n : ℕ}
+    (φ : CNF n) : List ℕ :=
+  let initial := cnfExpr φ
+  ((List.finRange n).foldl
+    (fun state i =>
+      let next := algebraicProjection state.1 i
+      (next, state.2 ++ [exprSize next]))
+    (initial, [exprSize initial])).2
+
+-- Tests.
+
+#eval algebraicDecision generalSATExample
+#eval algebraicDecision generalUNSATExample
+
+#eval algebraicDecision (formula 3)
+#eval algebraicDecision (formula 5)
+
+#eval algebraicElimination generalSATExample
+#eval algebraicElimination generalUNSATExample
+
+#eval algebraicTrace generalSATExample
+#eval algebraicTrace generalUNSATExample
+#eval algebraicTrace (formula 5)
+
+#print axioms smartAndCorrect
+#print axioms smartOrCorrect
+#print axioms algebraicDecision
+
+end MUMUP
+
+namespace MUMUP
+
+-- Structural equality.
+
+def exprEqual {n : ℕ} :
+    Expr n → Expr n → Bool
+  | .constant a, .constant b => a == b
+  | .atom a, .atom b =>
+      (a.var == b.var) &&
+      (a.positive == b.positive)
+  | .conj a b, .conj c d =>
+      exprEqual a c && exprEqual b d
+  | .disj a b, .disj c d =>
+      exprEqual a c && exprEqual b d
+  | _, _ => false
+
+-- Detect complementary literals.
+
+def complementary {n : ℕ} :
+    Expr n → Expr n → Bool
+  | .atom a, .atom b =>
+      (a.var == b.var) &&
+      (a.positive != b.positive)
+  | _, _ => false
+
+-- Enhanced conjunction.
+
+def compressedAnd {n : ℕ}
+    (p q : Expr n) : Expr n :=
+  if exprEqual p q then p
+  else if complementary p q then
+    .constant false
+  else smartAnd p q
+
+-- Enhanced disjunction.
+
+def compressedOr {n : ℕ}
+    (p q : Expr n) : Expr n :=
+  if exprEqual p q then p
+  else if complementary p q then
+    .constant true
+  else smartOr p q
+
+-- Recursively compress an expression.
+
+def compressExpr {n : ℕ} :
+    Expr n → Expr n
+  | .constant b => .constant b
+  | .atom l => .atom l
+  | .conj p q =>
+      compressedAnd
+        (compressExpr p)
+        (compressExpr q)
+  | .disj p q =>
+      compressedOr
+        (compressExpr p)
+        (compressExpr q)
+
+-- Compressed symbolic substitution.
+
+def compressedSubstitute {n : ℕ}
+    (i : Fin n)
+    (b : Bool) : Expr n → Expr n
+  | .constant c => .constant c
+  | .atom l =>
+      if l.var = i then
+        .constant (if l.positive then b else !b)
+      else .atom l
+  | .conj p q =>
+      compressedAnd
+        (compressedSubstitute i b p)
+        (compressedSubstitute i b q)
+  | .disj p q =>
+      compressedOr
+        (compressedSubstitute i b p)
+        (compressedSubstitute i b q)
+
+-- Compressed existential projection.
+
+def compressedProjection {n : ℕ}
+    (e : Expr n)
+    (i : Fin n) : Expr n :=
+  compressedOr
+    (compressedSubstitute i false e)
+    (compressedSubstitute i true e)
+
+-- General elimination.
+
+def compressedElimination {n : ℕ}
+    (φ : CNF n) : Expr n :=
+  (List.finRange n).foldl
+    compressedProjection
+    (compressExpr (cnfExpr φ))
+
+-- SAT decision.
+
+def compressedDecision {n : ℕ}
+    (φ : CNF n) : Bool :=
+  evalExpr (fun _ => false)
+    (compressedElimination φ)
+
+-- Measure intermediate representation sizes.
+
+def compressedTrace {n : ℕ}
+    (φ : CNF n) : List ℕ :=
+  let initial := compressExpr (cnfExpr φ)
+  ((List.finRange n).foldl
+    (fun state i =>
+      let next :=
+        compressedProjection state.1 i
+      (next, state.2 ++ [exprSize next]))
+    (initial, [exprSize initial])).2
+
+-- Tests.
+
+#eval compressedDecision generalSATExample
+#eval compressedDecision generalUNSATExample
+
+#eval compressedDecision (formula 5)
+#eval compressedDecision (formula 100)
+#eval compressedDecision (formula 1000)
+
+-- Compare original and compressed sizes.
+
+#eval algebraicTrace (formula 5)
+#eval compressedTrace (formula 5)
+
+#eval algebraicTrace generalSATExample
+#eval compressedTrace generalSATExample
+
+#eval compressExpr (cnfExpr (formula 5))
+
+#print axioms exprEqual
+#print axioms complementary
+#print axioms compressExpr
+#print axioms compressedDecision
+
+end MUMUP
