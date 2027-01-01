@@ -1,0 +1,7 @@
+suite,n,instances,disagreements,unknown,seconds
+exhaustive,3,20440,0,0,0.02145
+exhaustive,4,538084,0,0,0.474125
+planted,100,10,0,0,0.0131856
+planted,300,10,0,0,0.104588
+planted,1000,10,0,0,1.51813
+planted,3000,10,0,0,13.9577
